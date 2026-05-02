@@ -59,11 +59,11 @@ def _init_easyocr():
                 ['ch_sim', 'en'],
                 gpu=False,
                 verbose=False,
-                model_storage_path=str(model_path)
+                model_storage_directory=str(model_path)
             )
         else:
             logger.info("本地模型不存在，使用默认路径")
-            _ocr_engine = easyocr.Reader(['ch_sim', 'en'], gpu=False, verbose=False)
+            _ocr_engine = easyocr.Reader(['ch_sim', 'en'], gpu=False, verbose=False, model_storage_directory=str(model_path))
 
         _ocr_available = True
         logger.info("EasyOCR 初始化成功")

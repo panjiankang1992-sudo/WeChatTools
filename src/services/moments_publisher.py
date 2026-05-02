@@ -6,6 +6,8 @@
 
 import json
 import time
+import tempfile
+import os
 from pathlib import Path
 from typing import List, Optional, Dict
 from datetime import datetime
@@ -173,8 +175,11 @@ class MomentsPublisher:
         Returns:
             是否成功
         """
+        import tempfile
+        import os
+
         # 截图检测选项
-        screenshot_path = '/tmp/publish_select.png'
+        screenshot_path = os.path.join(tempfile.gettempdir(), 'publish_select.png')
         self.adb.screenshot(screenshot_path)
 
         results = ocr_image(screenshot_path)
@@ -203,7 +208,10 @@ class MomentsPublisher:
         logger.info(f"选择 {len(media_list)} 个媒体文件")
 
         # 截图获取当前页面
-        screenshot_path = '/tmp/select_media.png'
+        import tempfile
+        import os
+
+        screenshot_path = os.path.join(tempfile.gettempdir(), 'select_media.png')
         self.adb.screenshot(screenshot_path)
 
         results = ocr_image(screenshot_path)
@@ -219,7 +227,7 @@ class MomentsPublisher:
         # 2. 查找任务ID对应的文件夹
         task_id = media_list[0].local_path.split('/')[-2]  # 从路径提取任务ID
 
-        screenshot_path = '/tmp/select_folder.png'
+        screenshot_path = os.path.join(tempfile.gettempdir(), 'select_folder.png')
         self.adb.screenshot(screenshot_path)
         results = ocr_image(screenshot_path)
 
@@ -234,7 +242,7 @@ class MomentsPublisher:
         for media in media_list:
             filename = Path(media.local_path).name
 
-            screenshot_path = '/tmp/select_file.png'
+            screenshot_path = os.path.join(tempfile.gettempdir(), 'select_file.png')
             self.adb.screenshot(screenshot_path)
             results = ocr_image(screenshot_path)
 
@@ -247,7 +255,7 @@ class MomentsPublisher:
                     break
 
         # 4. 点击"完成"
-        screenshot_path = '/tmp/click_done.png'
+        screenshot_path = os.path.join(tempfile.gettempdir(), 'click_done.png')
         self.adb.screenshot(screenshot_path)
         results = ocr_image(screenshot_path)
 
@@ -272,7 +280,7 @@ class MomentsPublisher:
         logger.info(f"输入文本: {text[:50]}..." if len(text) > 50 else f"输入文本: {text}")
 
         # 查找输入框位置
-        screenshot_path = '/tmp/input_text.png'
+        screenshot_path = os.path.join(tempfile.gettempdir(), 'input_text.png')
         self.adb.screenshot(screenshot_path)
 
         results = ocr_image(screenshot_path)
@@ -290,7 +298,7 @@ class MomentsPublisher:
 
         # 验证输入
         time.sleep(1)
-        screenshot_path = '/tmp/verify_text.png'
+        screenshot_path = os.path.join(tempfile.gettempdir(), 'verify_text.png')
         self.adb.screenshot(screenshot_path)
         results = ocr_image(screenshot_path)
         all_text = ''.join([r.text for r in results])
@@ -306,7 +314,7 @@ class MomentsPublisher:
         """
         logger.info("点击发表...")
 
-        screenshot_path = '/tmp/click_publish.png'
+        screenshot_path = os.path.join(tempfile.gettempdir(), 'click_publish.png')
         self.adb.screenshot(screenshot_path)
 
         results = ocr_image(screenshot_path)

@@ -57,8 +57,12 @@ class PageDetector:
     def _ensure_ocr_initialized(self):
         """确保 OCR 已初始化"""
         if not self._initialized:
-            init_ocr()
-            self._initialized = True
+            try:
+                init_ocr()
+                self._initialized = True
+            except Exception as e:
+                logger.warning(f"OCR 初始化失败，使用模拟模式: {e}")
+                self._initialized = True  # 标记已初始化避免重复尝试
 
     def _crop_region(self, image_path: str, region: Tuple[float, float, float, float]) -> str:
         """
@@ -91,7 +95,7 @@ class PageDetector:
             return image_path
 
     def capture_and_detect(self, screenshot_path: Optional[str] = None,
-                         use_regions: bool = True) -> PageState:
+                         use_regions: bool = False) -> PageState:
         """
         截图并检测页面状态
 
@@ -233,6 +237,13 @@ class PageDetector:
 
         # 按优先级检测（从最具体到最一般）
 
+        # 0. 微信主页 - 底部导航栏 (优先检测，因为"发现"会误匹配)
+        nav_keywords = ['微信', '通讯录', '发现', '我']
+        matched = sum(1 for kw in nav_keywords if kw in texts)
+        logger.info(f"导航栏匹配: {matched}/4, keywords: {[kw for kw in nav_keywords if kw in texts]}")
+        if matched >= 2:
+            return PageState.MAIN_HOME
+
         # 1. 发布编辑页 - 特征最明显
         if '这一刻的想法' in all_text or '所在位置' in all_text:
             if '提醒谁看' in all_text:
@@ -259,7 +270,7 @@ class PageDetector:
         if '相册' in all_text and '我的朋友圈' in all_text:
             return PageState.ALBUM
 
-        # 7. 发现页
+        # 7. 发现页 - 只有在确定不是主页后才检查
         if '发现' in all_text and '朋友圈' in texts:
             return PageState.DISCOVER
 
@@ -270,12 +281,19 @@ class PageDetector:
         # 9. 微信主页 - 底部导航栏
         nav_keywords = ['微信', '通讯录', '发现', '我']
         matched = sum(1 for kw in nav_keywords if kw in texts)
-        if matched >= 3:
+        logger.info(f"导航栏匹配: {matched}/4, keywords: {[kw for kw in nav_keywords if kw in texts]}")
+        if matched >= 2:
             return PageState.MAIN_HOME
 
-        # 10. 文件夹页 - 标题是任务ID（动态判断）
-        # 文件夹页的特征是没有固定的文字，但通常有一个明确的时间戳作为标题
-        # 这个需要在上下文中判断
+        # 10. 微信主页变体 - 显示数字如"微信(5)"
+        if any('微信' in t for t in texts) and any('(' in t or ')' in t for t in texts):
+            logger.info("检测到微信主页变体 (带数字)")
+            return PageState.MAIN_HOME
+
+        # 11. 文件夹页/文件选择页 - 显示文件管理或文件名
+        file_keywords = ['文件管理', 'Internal', 'SD card', 'Download', 'Documents']
+        if any(kw in all_text for kw in file_keywords):
+            return PageState.FOLDER
 
         logger.warning(f"无法识别页面状态，文字: {texts[:5]}...")
         return PageState.UNKNOWN
