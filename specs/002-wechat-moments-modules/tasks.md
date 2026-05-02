@@ -15,10 +15,10 @@
 
 **Purpose**: Project initialization and basic structure
 
-- [ ] T001 Create page detector module in src/services/page_detector.py
-- [ ] T002 Create page navigator module in src/services/page_navigator.py
-- [ ] T003 [P] Create ADB wrapper module in src/utils/adb.py
-- [ ] T004 [P] Create data models in src/models/moment.py (MomentTask, MediaInfo, PageState, TaskFile)
+- [X] T001 Create page detector module in src/services/page_detector.py
+- [X] T002 Create page navigator module in src/services/page_navigator.py
+- [X] T003 [P] Create ADB wrapper module in src/utils/adb.py
+- [X] T004 [P] Create data models in src/models/moment.py (MomentTask, MediaInfo, PageState, TaskFile)
 
 ---
 
@@ -28,11 +28,11 @@
 
 **⚠️ CRITICAL**: No user story work can begin until this phase is complete
 
-- [ ] T005 Setup EasyOCR model path configuration in src/services/ocr.py
-- [ ] T006 Implement device calibration loading in src/services/device_calibration.py
-- [ ] T007 [P] Create CLI argument parsing in src/main.py (read, publish, calibrate, clean commands)
-- [ ] T008 [P] Implement page state detection algorithm in src/services/page_detector.py (OCR + keyword matching)
-- [ ] T009 Implement coordinate-based navigation in src/services/page_navigator.py
+- [X] T005 Setup EasyOCR model path configuration in src/services/ocr.py
+- [X] T006 Implement device calibration loading in src/services/device_calibration.py
+- [X] T007 [P] Create CLI argument parsing in src/main.py (read, publish, calibrate, clean commands)
+- [X] T008 [P] Implement page state detection algorithm in src/services/page_detector.py (OCR + keyword matching)
+- [X] T009 Implement coordinate-based navigation in src/services/page_navigator.py
 
 **Checkpoint**: Foundation ready - user story implementation can now begin in parallel
 
@@ -46,13 +46,13 @@
 
 ### Implementation for User Story 1
 
-- [ ] T010 [US1] Create moments reader service in src/services/moments_reader.py
-- [ ] T011 [US1] Implement navigation to "我的朋友圈" path (首页→我→朋友圈→相册→我的朋友圈)
-- [ ] T012 [US1] Implement date-based scroll and stop logic (left-side date labels)
-- [ ] T013 [US1] Implement content extraction (rich text via OCR, media via long-press save)
-- [ ] T014 [US1] Implement task list saving to data/moments/YYYY-MM-DD.json
-- [ ] T015 [US1] Integrate page detector for state validation during navigation
-- [ ] T016 [US1] Add error handling for navigation timeout and OCR failure
+- [X] T010 [US1] Create moments reader service in src/services/moments_reader.py
+- [X] T011 [US1] Implement navigation to "我的朋友圈" path (首页→我→朋友圈→相册→我的朋友圈)
+- [X] T012 [US1] Implement date-based scroll and stop logic (left-side date labels)
+- [X] T013 [US1] Implement content extraction (rich text via OCR, media via long-press save)
+- [X] T014 [US1] Implement task list saving to data/moments/YYYY-MM-DD.json
+- [X] T015 [US1] Integrate page detector for state validation during navigation
+- [X] T016 [US1] Add error handling for navigation timeout and OCR failure
 
 **Checkpoint**: User Story 1 should be fully functional - can run `python src/main.py read --date 2026-05-01` and get valid JSON output
 

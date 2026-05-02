@@ -10,7 +10,9 @@
 """
 
 import sys
+import json
 import argparse
+from pathlib import Path
 from datetime import datetime, timedelta
 
 from utils.logger import Logger, get_logger
@@ -104,6 +106,83 @@ def cmd_send(args):
         sys.exit(1)
 
 
+def cmd_publish(args):
+    """发布指定任务ID的朋友圈"""
+    logger = get_logger(__name__)
+    logger.info(f"执行命令: publish, task_ids: {args.task_id}")
+
+    from utils.adb import get_default_device
+    from services.moments_publisher import publish_moment
+    from models.moment import MomentTask, TaskStatus
+
+    # 获取设备
+    adb = get_default_device()
+    if adb is None:
+        logger.error("无法获取 ADB 设备")
+        print("✗ 无法获取 ADB 设备，请检查设备连接")
+        sys.exit(1)
+
+    # 校准
+    calibration = calibrate_device()
+
+    success_count = 0
+    fail_count = 0
+
+    for task_id in args.task_id:
+        # 读取任务 JSON 文件
+        task_file = Path("data/moments") / f"{task_id[:10]}.json"
+        if not task_file.exists():
+            logger.warning(f"任务文件不存在: {task_file}")
+            print(f"⚠ 任务文件不存在: {task_id}")
+            fail_count += 1
+            continue
+
+        try:
+            with open(task_file, 'r', encoding='utf-8') as f:
+                data = json.load(f)
+
+            # 查找对应的任务
+            task_data = None
+            for t in data.get('tasks', []):
+                if t.get('task_id') == task_id:
+                    task_data = t
+                    break
+
+            if task_data is None:
+                logger.warning(f"在文件中未找到任务: {task_id}")
+                print(f"⚠ 在文件中未找到任务: {task_id}")
+                fail_count += 1
+                continue
+
+            # 创建任务对象
+            from models.moment import MomentTask as NewMomentTask
+            task = NewMomentTask.from_dict(task_data)
+
+            # 发布
+            ok = publish_moment(adb, calibration, task)
+
+            if ok:
+                logger.info(f"发布成功: {task_id}")
+                print(f"✓ 发布成功: {task_id}")
+                success_count += 1
+            else:
+                logger.error(f"发布失败: {task_id}")
+                print(f"✗ 发布失败: {task_id}")
+                fail_count += 1
+
+        except Exception as e:
+            logger.error(f"发布任务 {task_id} 出错: {e}")
+            print(f"✗ 发布任务 {task_id} 出错: {e}")
+            fail_count += 1
+
+    # 汇总
+    logger.info(f"发布完成: 成功 {success_count}, 失败 {fail_count}")
+    print(f"\n发布完成: 成功 {success_count}, 失败 {fail_count}")
+
+    if fail_count > 0:
+        sys.exit(1)
+
+
 def cmd_list(args):
     """列出可用日期的朋友圈"""
     logger = get_logger(__name__)
@@ -144,6 +223,7 @@ def main():
   python main.py calibrate        校准设备
   python main.py calibrate --force 强制重新校准
   python main.py read             读取并保存昨日朋友圈
+  python main.py publish --task-id 2026-05-01-001  发布指定任务ID的朋友圈
   python main.py send            重发昨日的朋友圈
   python main.py send --date 2026-04-30  重发指定日期的朋友圈
   python main.py list            列出可用日期的朋友圈
@@ -163,6 +243,16 @@ def main():
 
     # read 命令
     subparsers.add_parser("read", help="读取并保存昨日朋友圈")
+
+    # publish 命令
+    publish_parser = subparsers.add_parser("publish", help="发布指定任务ID的朋友圈")
+    publish_parser.add_argument(
+        "--task-id",
+        type=str,
+        nargs='+',
+        required=True,
+        help="任务ID列表"
+    )
 
     # send 命令
     send_parser = subparsers.add_parser("send", help="重发指定日期的朋友圈")
@@ -197,6 +287,8 @@ def main():
         cmd_calibrate(args)
     elif args.command == "read":
         cmd_read(args)
+    elif args.command == "publish":
+        cmd_publish(args)
     elif args.command == "send":
         cmd_send(args)
     elif args.command == "list":
