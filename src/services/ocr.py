@@ -115,6 +115,71 @@ def init_ocr() -> bool:
         return False
 
 
+def ocr_image(image_path: str, lang: Optional[List[str]] = None) -> List[OCRResult]:
+    """
+    对图片进行 OCR 识别
+
+    Args:
+        image_path: 图片路径
+        lang: 语言列表，默认 ['ch_sim', 'en']
+
+    Returns:
+        OCRResult 列表
+    """
+    global _ocr_engine, _ocr_available
+
+    # 延迟初始化
+    if not _ocr_available:
+        if not init_ocr():
+            logger.error("OCR 引擎初始化失败")
+            return []
+
+    if _ocr_engine is None or _ocr_engine == 'tesseract':
+        logger.error("Tesseract 暂未实现")
+        return []
+
+    try:
+        import easyocr
+        if isinstance(_ocr_engine, easyocr.Reader):
+            results = _ocr_engine.readtext(image_path)
+            return [OCRResult(text=r[1], bbox=r[0], confidence=r[2]) for r in results]
+    except Exception as e:
+        logger.error(f"OCR 识别失败: {e}")
+
+    return []
+
+
+def find_text(results: List[OCRResult], keyword: str) -> Optional[OCRResult]:
+    """
+    在 OCR 结果中查找包含关键词的结果
+
+    Args:
+        results: OCR 结果列表
+        keyword: 关键词
+
+    Returns:
+        匹配的 OCRResult 或 None
+    """
+    for r in results:
+        if keyword in r.text:
+            return r
+    return None
+
+
+def find_all_text(results: List[OCRResult], keyword: str) -> List[OCRResult]:
+    """
+    在 OCR 结果中查找所有包含关键词的结果
+
+    Args:
+        results: OCR 结果列表
+        keyword: 关键词
+
+    Returns:
+        匹配的 OCRResult 列表
+    """
+    return [r for r in results if keyword in r.text]
+
+
 # 注意: 不在这里自动初始化 OCR
 # 如需使用 OCR，请先调用 init_ocr() 或直接调用 ocr_image() (会自动初始化)
 

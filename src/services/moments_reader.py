@@ -1,497 +1,444 @@
 """
 朋友圈读取模块
-自动读取微信朋友圈内容并保存
+
+读取历史朋友圈内容并保存为任务列表
 
 依赖:
     - uiautomator2
     - services.ocr (EasyOCR) - 延迟导入
-    - services.wechat_api
 """
 
-import os
-import time
-import uuid
 import json
-import shutil
+import time
 from pathlib import Path
+from typing import List, Optional
 from datetime import datetime, timedelta
-from typing import List, Optional, Tuple, Dict, Any
+import logging
 
-import uiautomator2 as u2
+from models.moment import MomentTask, MediaInfo, PageState, CalibrationData, MediaType
+from utils.adb import ADB
+from services.page_detector import PageDetector
+from services.page_navigator import PageNavigator
+from services.ocr import ocr_image
 
-from utils.logger import get_logger
-from utils.config import Config
-from services.wechat_api import WeChatAPI
-
-logger = get_logger(__name__)
-
-
-def _get_ocr():
-    """延迟导入 OCR"""
-    from services.ocr import ocr_image, find_text, find_all_text, OCRResult
-    return ocr_image, find_text, find_all_text, OCRResult
-
-
-class MediaInfo:
-    """多媒体信息"""
-
-    def __init__(self, media_type: str, path: str, size: int = 0, width: int = 0, height: int = 0):
-        self.type = media_type
-        self.path = path
-        self.size = size
-        self.width = width
-        self.height = height
-
-    def to_dict(self) -> dict:
-        return {
-            "type": self.type,
-            "path": self.path,
-            "size": self.size,
-            "width": self.width,
-            "height": self.height
-        }
-
-    @classmethod
-    def from_dict(cls, data: dict) -> "MediaInfo":
-        return cls(
-            media_type=data.get("type", "image"),
-            path=data.get("path", ""),
-            size=data.get("size", 0),
-            width=data.get("width", 0),
-            height=data.get("height", 0)
-        )
-
-
-class MomentPost:
-    """单条朋友圈帖子"""
-
-    def __init__(
-        self,
-        post_id: str,
-        author: str = "",
-        text: str = "",
-        timestamp: str = "",
-        media_list: List[MediaInfo] = None,
-        location: str = ""
-    ):
-        self.post_id = post_id
-        self.author = author
-        self.text = text
-        self.timestamp = timestamp
-        self.media_list = media_list or []
-        self.location = location
-
-    def to_dict(self) -> dict:
-        return {
-            "post_id": self.post_id,
-            "author": self.author,
-            "text": self.text,
-            "timestamp": self.timestamp,
-            "media_list": [m.to_dict() for m in self.media_list],
-            "location": self.location
-        }
+logger = logging.getLogger(__name__)
 
 
 class MomentsReader:
     """朋友圈读取器"""
 
-    # 屏幕区域比例
-    CONTENT_AREA_TOP_RATIO = 0.10   # 内容区域开始 (跳过顶部)
-    CONTENT_AREA_BOTTOM_RATIO = 0.85  # 内容区域结束 (跳过底部输入框)
-    POST_MIN_Y_RATIO = 0.15  # 第一条朋友圈最小Y
-    POST_MAX_Y_RATIO = 0.90  # 最后一条朋友圈最大Y
+    # 多媒体保存目录（手机端）
+    MEDIA_REMOTE_DIR = '/sdcard/WeChatTask'
 
-    # 时间识别关键词
-    TIME_KEYWORDS = ['刚刚', '分钟前', '小时前', '昨天', '前天']
-    TIME_PATTERNS = [
-        (r'(\d+)分钟前', lambda m: f"{m.group(1)}分钟前"),
-        (r'(\d+)小时前', lambda m: f"{m.group(1)}小时前"),
-        (r'昨天', lambda m: '昨天'),
-        (r'(\d+)月(\d+)日', lambda m: f"{m.group(1)}月{m.group(2)}日"),
-    ]
+    # 每页加载等待时间
+    LOAD_WAIT = 2.0
 
-    def __init__(self, wechat_api: WeChatAPI = None):
+    # 详情页加载等待时间
+    DETAIL_WAIT = 1.5
+
+    def __init__(self, adb: ADB, calibration: CalibrationData):
         """
         初始化读取器
 
         Args:
-            wechat_api: 微信API实例
+            adb: ADB 实例
+            calibration: 校准数据
         """
-        self.api = wechat_api or WeChatAPI()
-        self.screen_w = 1440
-        self.screen_h = 3200
-        self.screenshot_dir = Path("data/screenshots")
-        self.media_base_dir = Path("data/media")
-        self.screenshot_dir.mkdir(parents=True, exist_ok=True)
+        self.adb = adb
+        self.calibration = calibration
+        self.detector = PageDetector(adb)
+        self.navigator = PageNavigator(adb, calibration, self.detector)
 
-    def _update_screen_size(self):
-        """更新屏幕尺寸"""
-        if self.api.device:
-            info = self.api.device.info
-            self.screen_w = info.get('displayWidth', 1440)
-            self.screen_h = info.get('displayHeight', 3200)
-
-    def _get_screenshot_path(self, prefix: str = "sns") -> str:
-        """获取截图保存路径"""
-        timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-        return str(self.screenshot_dir / f"{prefix}_{timestamp}.png")
-
-    def _get_media_save_dir(self, date: str) -> Path:
-        """获取媒体保存目录"""
-        media_dir = self.media_base_dir / date
-        media_dir.mkdir(parents=True, exist_ok=True)
-        return media_dir
-
-    def _save_screenshot(self) -> Tuple[str, int, int]:
+    def read_by_date(self, date_str: str) -> List[MomentTask]:
         """
-        保存截图
-
-        Returns:
-            (截图路径, 宽度, 高度)
-        """
-        self._update_screen_size()
-        path = self._get_screenshot_path()
-
-        if self.api.screenshot(path):
-            logger.info(f"截图保存: {path}")
-            return path, self.screen_w, self.screen_h
-        else:
-            logger.error("截图失败")
-            return "", 0, 0
-
-    def _download_media(self, x: int, y: int, date: str, index: int, media_type: str = "image") -> Optional[MediaInfo]:
-        """
-        下载媒体文件
+        按日期读取朋友圈
 
         Args:
-            x, y: 媒体在屏幕上的位置
-            date: 日期目录
-            index: 媒体索引
-            media_type: 媒体类型
+            date_str: 日期字符串 YYYY-MM-DD
 
         Returns:
-            MediaInfo 或 None
+            任务列表
         """
-        try:
-            # 计算缩略图对应的实际图片位置
-            # 缩略图通常在屏幕中间区域
-            media_dir = self._get_media_save_dir(date)
-            ext = "jpg" if media_type == "image" else "mp4"
-            filename = f"{media_type}_{index}_{datetime.now().strftime('%H%M%S')}.{ext}"
-            save_path = media_dir / filename
+        logger.info(f"开始读取 {date_str} 的朋友圈")
 
-            # 使用 uiautomator2 的长按来触发保存
-            if self.api.device:
-                # 先点击图片区域
-                self.api.device.click(x, y)
-                time.sleep(0.5)
+        # 导航到"我的朋友圈"页面
+        if not self._navigate_to_my_moments():
+            logger.error("无法导航到我的朋友圈页面")
+            return []
 
-                # TODO: 实际实现需要检测是图片还是视频
-                # 简化处理：假设是图片，使用 screencap 保存
+        # 滑动到目标日期
+        if not self._scroll_to_date(date_str):
+            logger.warning(f"未找到 {date_str} 的朋友圈内容")
+            return []
 
-            logger.info(f"媒体保存: {save_path}")
-            return MediaInfo(
-                media_type=media_type,
-                path=str(save_path),
-                size=0,
-                width=0,
-                height=0
-            )
+        # 采集该日期的所有朋友圈
+        tasks = self._collect_moments(date_str)
 
-        except Exception as e:
-            logger.error(f"下载媒体失败: {e}")
-            return None
+        logger.info(f"读取完成，共 {len(tasks)} 条朋友圈")
+        return tasks
 
-    def _parse_timestamp(self, ocr_results: List[OCRResult]) -> Tuple[Optional[str], bool]:
+    def _navigate_to_my_moments(self) -> bool:
         """
-        解析时间戳
+        导航到"我的朋友圈"页面
 
-        Args:
-            ocr_results: OCR 识别结果
+        Flow: 首页 → 我 → 朋友圈入口 → 相册 → 我的朋友圈
 
         Returns:
-            (时间字符串, 是否为自己发布)
+            是否成功
         """
-        # 时间通常在每条朋友圈的左上角或右上角
-        # 自己发布的朋友圈会有"删除"等选项
+        logger.info("导航到我的朋友圈...")
 
-        timestamp = None
-        is_own_post = True  # 默认假设是自己发布的
+        # 确保在主页
+        if not self.navigator.go_to_main_home():
+            return False
 
-        for result in ocr_results:
-            text = result.text
+        # 点击"我"
+        if not self.navigator.go_to_me():
+            return False
 
-            # 检查时间关键词
-            for keyword in self.TIME_KEYWORDS:
-                if keyword in text:
-                    timestamp = text
-                    break
+        time.sleep(1)
 
-            # 检查是否是别人发布的时间戳（包含日期）
-            if any(char.isdigit() for char in text) and '月' in text and '日' in text:
-                timestamp = text
+        # 验证是否在"我"页面
+        state = self.detector.capture_and_detect()
+        if state != PageState.ME:
+            logger.warning(f"当前页面状态: {state}，不在我页面")
+            if not self.navigator.go_to_me():
+                return False
 
-        return timestamp, is_own_post
+        # 点击"朋友圈"入口
+        sns_coords = self.calibration.sns_entry
+        self.navigator.tap_absolute(*sns_coords)
+        time.sleep(1.5)
 
-    def _parse_post_content(self, ocr_results: List[OCRResult]) -> Tuple[str, List[Tuple[int, int]]]:
-        """
-        解析帖子内容（文字和媒体位置）
+        # 应该进入相册页面
+        state = self.detector.capture_and_detect()
+        logger.info(f"进入相册页面: {state}")
 
-        Args:
-            ocr_results: OCR 识别结果
+        # 点击右上角"我的朋友圈"
+        my_sns_x = int(self.calibration.screen_width * 0.85)
+        my_sns_y = int(self.calibration.screen_height * 0.05)
+        self.navigator.tap_absolute(my_sns_x, my_sns_y)
+        time.sleep(1.5)
 
-        Returns:
-            (文字内容, 媒体位置列表)
-        """
-        text_parts = []
-        media_positions = []
+        # 验证是否到达"我的朋友圈"页面
+        state = self.detector.capture_and_detect()
+        if state == PageState.MY_MOMENTS:
+            logger.info("成功到达我的朋友圈页面")
+            return True
 
-        # 文字区域通常在 Y 较小的位置
-        # 媒体区域通常在 Y 较大的位置
-        sorted_results = sorted(ocr_results, key=lambda r: r.center_y)
-
-        for result in sorted_results:
-            text = result.text.strip()
-
-            # 过滤时间、用户名等
-            skip_patterns = ['刚刚', '分钟前', '小时前', '昨天', '删除', '评论', '赞']
-            if any(p in text for p in skip_patterns):
-                continue
-
-            # 数字单独出现可能是时间
-            if text.isdigit() and len(text) <= 2:
-                continue
-
-            # 非文字内容（emoji、符号）直接跳过
-            if not any(c.isalnum() for c in text):
-                continue
-
-            text_parts.append(text)
-
-        return " ".join(text_parts), media_positions
-
-    def _detect_own_posts(self, ocr_results: List[OCRResult]) -> bool:
-        """
-        检测是否是自己的朋友圈帖子
-
-        通过检查是否有"删除"按钮来判断
-        """
-        for result in ocr_results:
-            if '删除' in result.text:
-                return True
+        logger.warning(f"未能到达我的朋友圈页面，当前状态: {state}")
         return False
 
-    def read_current_page(self) -> List[MomentPost]:
+    def _scroll_to_date(self, target_date: str) -> bool:
         """
-        读取当前页面可见的朋友圈帖子
-
-        Returns:
-            帖子列表
-        """
-        # 截图
-        screenshot_path, screen_w, screen_h = self._save_screenshot()
-        if not screenshot_path:
-            return []
-
-        # OCR 识别
-        try:
-            ocr_image_fn, _, _, _ = _get_ocr()
-            ocr_results = ocr_image_fn(screenshot_path, min_confidence=0.4)
-            logger.info(f"OCR 识别到 {len(ocr_results)} 个元素")
-        except Exception as e:
-            logger.warning(f"OCR 识别失败: {e}")
-            return []
-
-        if not ocr_results:
-            return []
-
-        # 解析内容
-        posts = []
-
-        # 提取所有文字
-        all_text = " ".join([r.text for r in ocr_results])
-        logger.debug(f"页面文字: {all_text[:200]}")
-
-        # 检测是否有"我的朋友圈"标识
-        has_my_posts = '我' in all_text or '自己的' in all_text
-
-        # 简化处理：假设当前页面显示的都是自己的朋友圈
-        # 实际实现需要更复杂的布局分析
-
-        # 提取文字内容
-        text_content, media_positions = self._parse_post_content(ocr_results)
-
-        if text_content:
-            post = MomentPost(
-                post_id=str(uuid.uuid4()),
-                text=text_content,
-                timestamp=datetime.now().strftime("%Y-%m-%d %H:%M"),
-                media_list=[]
-            )
-            posts.append(post)
-
-        return posts
-
-    def scroll_and_read(self, max_posts: int = 10, max_scrolls: int = 20) -> List[MomentPost]:
-        """
-        滚动并读取朋友圈
+        滑动到目标日期
 
         Args:
-            max_posts: 最大读取帖子数
-            max_scrolls: 最大滚动次数
+            target_date: 目标日期 YYYY-MM-DD
 
         Returns:
-            帖子列表
+            是否找到目标日期
         """
-        all_posts = []
+        logger.info(f"滑动查找日期: {target_date}")
 
-        # 进入朋友圈
-        if not self.api.enter_moments():
-            logger.error("无法进入朋友圈")
-            return all_posts
+        # 解析目标日期
+        target_date_obj = datetime.strptime(target_date, "%Y-%m-%d")
 
-        time.sleep(2)
+        # 获取日期显示字符串
+        date_display = self._format_date_for_display(target_date_obj)
 
-        for scroll_idx in range(max_scrolls):
-            logger.info(f"第 {scroll_idx + 1} 次滚动")
+        # 尝试最多滑动 20 次
+        for i in range(20):
+            # 截图并查找日期
+            screenshot_path = f'/tmp/moments_scroll_{i}.png'
+            self.adb.screenshot(screenshot_path)
 
-            # 读取当前页面
-            posts = self.read_current_page()
+            # OCR 识别日期标签
+            results = ocr_image(screenshot_path)
+            texts = [r.text for r in results]
 
-            for post in posts:
-                if len(all_posts) >= max_posts:
-                    break
-                all_posts.append(post)
+            logger.debug(f"当前 OCR 识别: {texts[:5]}...")
 
-            if len(all_posts) >= max_posts:
-                logger.info(f"已读取 {len(all_posts)} 条朋友圈，停止")
+            # 检查是否包含目标日期
+            if date_display in texts:
+                logger.info(f"找到目标日期: {date_display}")
+                return True
+
+            # 检查是否已经滑过头（比目标日期更早）
+            past_keywords = ['更早']
+            if any(kw in texts for kw in past_keywords):
+                logger.info("已滑到尽头")
+                return False
+
+            # 上滑加载更多
+            self.navigator.scroll_up(0.6)
+            time.sleep(self.LOAD_WAIT)
+
+        logger.warning(f"滑动 {20} 次仍未找到日期 {target_date}")
+        return False
+
+    def _format_date_for_display(self, date_obj: datetime) -> str:
+        """
+        格式化日期用于显示识别
+
+        Args:
+            date_obj: datetime 对象
+
+        Returns:
+            显示字符串
+        """
+        today = datetime.now().date()
+        target = date_obj.date()
+
+        if target == today:
+            return '今天'
+        elif target == today - timedelta(days=1):
+            return '昨天'
+        elif target == today - timedelta(days=2):
+            return '前天'
+        else:
+            # 格式化为 M月D日
+            return f"{target.month}月{target.day}日"
+
+    def _collect_moments(self, date_str: str) -> List[MomentTask]:
+        """
+        采集朋友圈内容
+
+        Args:
+            date_str: 日期字符串
+
+        Returns:
+            任务列表
+        """
+        tasks = []
+        sequence = 1
+
+        # 用于去重
+        seen_content = set()
+
+        for i in range(50):  # 最多 50 条
+            # 检测当前页面状态
+            state = self.detector.capture_and_detect()
+            if state != PageState.MY_MOMENTS:
+                logger.info(f"页面状态变化: {state}，停止采集")
                 break
 
-            # 滚动到下一批
-            self._scroll_down()
+            # 点击右侧内容列表中的下一条
+            # 内容区域大约在屏幕右侧 60%-95%
+            content_x = int(self.calibration.screen_width * 0.75)
+            # 计算 Y 位置（假设每个内容块高度约屏幕的 15%）
+            content_y_ratio = 0.15 + (i % 6) * 0.12
+            content_y = int(self.calibration.screen_height * content_y_ratio)
 
-        logger.info(f"共读取 {len(all_posts)} 条朋友圈")
-        return all_posts
+            self.navigator.tap_absolute(content_x, content_y)
+            time.sleep(self.DETAIL_WAIT)
 
-    def _scroll_down(self):
-        """向下滑动"""
-        # 从屏幕中间偏下位置向上滑动（相当于向下滚动）
-        center_x = self.screen_w // 2
-        start_y = int(self.screen_h * 0.75)
-        end_y = int(self.screen_h * 0.25)
+            # 应该进入详情页
+            state = self.detector.capture_and_detect()
+            if state != PageState.DETAIL:
+                # 可能是日期分隔符被点击了，继续下一条
+                self.navigator.press_back()
+                time.sleep(0.5)
+                continue
 
-        logger.debug(f"滚动: ({center_x}, {start_y}) -> ({center_x}, {end_y})")
-        self.api.swipe(center_x, start_y, center_x, end_y, duration=0.5)
-        time.sleep(1)
+            # 提取详情页内容
+            task = self._extract_detail_content(sequence, date_str)
+            if task:
+                # 去重检查
+                content_key = f"{task.rich_text[:50]}{len(task.media_list)}"
+                if content_key not in seen_content:
+                    seen_content.add(content_key)
+                    tasks.append(task)
+                    sequence += 1
 
-    def _scroll_up(self):
-        """向上滑动"""
-        center_x = self.screen_w // 2
-        start_y = int(self.screen_h * 0.25)
-        end_y = int(self.screen_h * 0.75)
+            # 返回列表
+            self.navigator.press_back()
+            time.sleep(1)
 
-        logger.debug(f"滚动: ({center_x}, {start_y}) -> ({center_x}, {end_y})")
-        self.api.swipe(center_x, start_y, center_x, end_y, duration=0.5)
-        time.sleep(1)
+        return tasks
 
-    def read_yesterday(self) -> List[MomentPost]:
+    def _extract_detail_content(self, sequence: int, date_str: str) -> Optional[MomentTask]:
         """
-        读取昨天的朋友圈
+        提取详情页内容
+
+        Args:
+            sequence: 序号
+            date_str: 日期字符串
 
         Returns:
-            帖子列表
+            任务对象或 None
         """
-        yesterday = (datetime.now() - timedelta(days=1)).strftime("%Y-%m-%d")
-        logger.info(f"读取 {yesterday} 的朋友圈...")
+        # 截图
+        screenshot_path = '/tmp/moment_detail.png'
+        if not self.adb.screenshot(screenshot_path):
+            logger.error("截图失败")
+            return None
 
-        # 进入朋友圈并滚动到昨天
-        if not self.api.enter_moments():
-            logger.error("无法进入朋友圈")
-            return []
+        # OCR 识别内容
+        results = ocr_image(screenshot_path)
+        texts = [r.text for r in results]
 
-        time.sleep(2)
+        # 提取富文本（排除日期、时间等）
+        rich_text = self._extract_rich_text(texts)
 
-        # 滚动查找昨天的内容
-        # 简化：读取前几页
-        posts = self.scroll_and_read(max_posts=20, max_scrolls=10)
+        # 提取发布时间（左下角）
+        publish_time = self._extract_publish_time(results, date_str)
 
-        # 过滤昨天的内容
-        yesterday_posts = []
-        for post in posts:
-            if yesterday in post.timestamp:
-                yesterday_posts.append(post)
+        # 提取多媒体
+        media_list = self._extract_media(results)
 
-        logger.info(f"找到 {len(yesterday_posts)} 条 {yesterday} 的朋友圈")
-        return yesterday_posts
+        return MomentTask(
+            sequence=sequence,
+            publish_time=publish_time,
+            rich_text=rich_text,
+            media_list=media_list
+        )
+
+    def _extract_rich_text(self, texts: List[str]) -> str:
+        """
+        提取富文本内容
+
+        Args:
+            texts: 识别到的文字列表
+
+        Returns:
+            富文本字符串
+        """
+        # 过滤掉时间、日期等干扰项
+        noise = ['今天', '昨天', '前天', '分钟前', '小时前', '刚刚']
+        rich_parts = []
+
+        for text in texts:
+            # 跳过太短的（可能是误识别）
+            if len(text) < 2:
+                continue
+            # 跳过包含时间格式的
+            if any(n in text for n in noise):
+                continue
+            rich_parts.append(text)
+
+        return '\n'.join(rich_parts)
+
+    def _extract_publish_time(self, results, date_str: str) -> str:
+        """
+        提取发布时间
+
+        Args:
+            results: OCR 结果
+            date_str: 日期字符串
+
+        Returns:
+            发布时间字符串 YYYY-MM-DD HH:mm:ss
+        """
+        # 查找左下角的时间（通常在屏幕下方）
+        # 假设时间格式为 HH:mm
+        for r in results:
+            text = r.text.strip()
+            # 简单的时间格式匹配
+            if len(text) >= 4 and ':' in text[-5:]:
+                try:
+                    time_part = text[-5:]
+                    parts = time_part.split(':')
+                    if len(parts) == 2 and all(p.isdigit() for p in parts):
+                        hour = int(parts[0])
+                        minute = int(parts[1])
+                        if 0 <= hour <= 23 and 0 <= minute <= 59:
+                            return f"{date_str} {time_part}:00"
+                except:
+                    pass
+
+        # 默认返回日期开头
+        return f"{date_str} 00:00:00"
+
+    def _extract_media(self, results) -> List[MediaInfo]:
+        """
+        提取多媒体信息
+
+        由于无法直接从 OCR 获取，需要通过长按保存的方式
+
+        Args:
+            results: OCR 结果
+
+        Returns:
+            多媒体列表（占位，后续通过长按获取）
+        """
+        # 查找"查看原图"或"保存图片"等关键词的位置
+        # 如果没有找到，返回空列表
+        # 实际实现中需要通过长按触发保存菜单
+        return []
+
+    def save_tasks(self, tasks: List[MomentTask], output_dir: str = 'data/moments') -> bool:
+        """
+        保存任务到 JSON 文件
+
+        Args:
+            tasks: 任务列表
+            output_dir: 输出目录
+
+        Returns:
+            是否成功
+        """
+        if not tasks:
+            logger.warning("没有任务需要保存")
+            return False
+
+        # 获取日期
+        date_str = tasks[0].publish_time.split(' ')[0]
+
+        # 创建输出目录
+        output_path = Path(output_dir)
+        output_path.mkdir(parents=True, exist_ok=True)
+
+        # 构建输出数据
+        data = {
+            'date': date_str,
+            'tasks': [t.to_dict() for t in tasks]
+        }
+
+        # 保存文件
+        file_path = output_path / f"{date_str}.json"
+        try:
+            with open(file_path, 'w', encoding='utf-8') as f:
+                json.dump(data, f, ensure_ascii=False, indent=2)
+            logger.info(f"任务已保存: {file_path}")
+            return True
+        except Exception as e:
+            logger.error(f"保存任务失败: {e}")
+            return False
 
 
-def read_moments_to_json(date: str = None, output_dir: str = "data/moments") -> bool:
+def read_yesterday() -> List[MomentTask]:
     """
-    读取朋友圈并保存为 JSON
-
-    Args:
-        date: 日期，默认为昨天
-        output_dir: 输出目录
+    便捷函数：读取昨天的朋友圈
 
     Returns:
-        是否成功
+        任务列表
     """
-    from services.moments import MomentsService
+    from services.device_calibration import calibrate_device
+    from utils.adb import get_default_device
 
-    if date is None:
-        date = (datetime.now() - timedelta(days=1)).strftime("%Y-%m-%d")
+    adb = get_default_device()
+    if adb is None:
+        logger.error("无法获取 ADB 设备")
+        return []
 
-    logger.info(f"开始读取 {date} 的朋友圈...")
+    calibration = calibrate_device()
 
-    # 创建读取器
-    reader = MomentsReader()
+    reader = MomentsReader(adb, calibration)
+    yesterday = (datetime.now() - timedelta(days=1)).strftime("%Y-%m-%d")
+    tasks = reader.read_by_date(yesterday)
 
-    # 读取
-    posts = reader.read_yesterday() if date == (datetime.now() - timedelta(days=1)).strftime("%Y-%m-%d") else reader.scroll_and_read()
+    if tasks:
+        reader.save_tasks(tasks)
 
-    if not posts:
-        logger.warning(f"没有读取到 {date} 的朋友圈")
-        return True  # 不是错误，只是没有内容
-
-    # 转换为任务格式
-    from services.moments import MomentTask
-
-    tasks = []
-    for post in posts:
-        task = MomentTask(
-            date=date,
-            task_id=post.post_id,
-            rich_text=post.text,
-            media_list=[MediaInfo(
-                media_type=m.type,
-                path=m.path,
-                size=m.size,
-                width=m.width,
-                height=m.height
-            ) for m in post.media_list]
-        )
-        tasks.append(task)
-
-    # 保存
-    service = MomentsService(data_dir=output_dir)
-    success = True
-    for task in tasks:
-        if not service.save_task(task):
-            success = False
-
-    logger.info(f"保存完成: {len(tasks)} 条任务")
-    return success
+    return tasks
 
 
 if __name__ == "__main__":
     # 测试读取
     print("开始读取朋友圈...")
-
-    reader = MomentsReader()
-    posts = reader.scroll_and_read(max_posts=5, max_scrolls=3)
-
-    print(f"\n读取到 {len(posts)} 条朋友圈:")
-    for i, post in enumerate(posts, 1):
-        print(f"\n{i}. {post.text[:50]}..." if len(post.text) > 50 else f"\n{i}. {post.text}")
-        print(f"   时间: {post.timestamp}")
-        print(f"   媒体: {len(post.media_list)} 个")
+    tasks = read_yesterday()
+    print(f"\n读取到 {len(tasks)} 条朋友圈:")
+    for i, task in enumerate(tasks, 1):
+        print(f"\n{i}. 时间: {task.publish_time}")
+        print(f"   内容: {task.rich_text[:50]}..." if len(task.rich_text) > 50 else f"\n{i}. 内容: {task.rich_text}")
