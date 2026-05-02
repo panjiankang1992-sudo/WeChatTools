@@ -111,55 +111,100 @@ def cmd_publish(args):
     logger = get_logger(__name__)
     logger.info(f"执行命令: publish, task_ids: {args.task_id}")
 
-    from utils.adb import get_default_device
-    from services.moments_publisher import publish_moment
-    from models.moment import MomentTask, TaskStatus
+    import uiautomator2 as u2
+    from services.moments_publisher import MomentsPublisher
+    from models.moment import MomentTask as NewMomentTask, TaskStatus
 
-    # 获取设备
-    adb = get_default_device()
-    if adb is None:
-        logger.error("无法获取 ADB 设备")
-        print("✗ 无法获取 ADB 设备，请检查设备连接")
+    # 获取设备 - 尝试 u2
+    try:
+        device = u2.connect()
+        logger.info(f"设备已连接: {device.info.get('productName', 'Unknown')}")
+    except Exception as e:
+        logger.error(f"无法获取设备: {e}")
+        print("✗ 无法获取设备，请检查设备连接")
         sys.exit(1)
 
     # 校准
-    calibration = calibrate_device()
+    from models.moment import CalibrationData
+    calib_dict = calibrate_device()
+    calibration = CalibrationData.from_dict(calib_dict)
+
+    # 创建模拟的 ADB 实例用于兼容
+    import tempfile
+    import os
+
+    class FakeADB:
+        def __init__(self, dev):
+            self.device = dev
+            self._temp_dir = tempfile.mkdtemp()
+
+        def screenshot(self, path):
+            # 转换 Unix 路径到 Windows 路径
+            if path.startswith('/tmp/'):
+                path = os.path.join(self._temp_dir, os.path.basename(path))
+            self.device.screenshot(path)
+            return True
+
+        def tap(self, x, y):
+            self.device.click(x, y)
+            return True
+
+        def shell(self, cmd, timeout=30):
+            if isinstance(cmd, list):
+                cmd = ' '.join(cmd)
+            self.device.shell(cmd)
+            return ""
+
+        def press_back(self):
+            # 使用 shell 命令模拟返回键
+            self.device.shell('input keyevent KEYCODE_BACK')
+            return True
+
+        def start_app(self, package):
+            self.device.app_start(package)
+            return True
+
+        def start(self):
+            return self
+
+    adb = FakeADB(device)
 
     success_count = 0
     fail_count = 0
 
     for task_id in args.task_id:
-        # 读取任务 JSON 文件
-        task_file = Path("data/moments") / f"{task_id[:10]}.json"
-        if not task_file.exists():
-            logger.warning(f"任务文件不存在: {task_file}")
-            print(f"⚠ 任务文件不存在: {task_id}")
+        # 搜索所有任务文件找到对应的任务
+        task_data = None
+        task_file = None
+        for json_file in Path("data/moments").glob("*.json"):
+            try:
+                with open(json_file, 'r', encoding='utf-8') as f:
+                    data = json.load(f)
+                for t in data.get('tasks', []):
+                    if t.get('task_id') == task_id:
+                        task_data = t
+                        task_file = json_file
+                        break
+                if task_data:
+                    break
+            except Exception:
+                continue
+
+        if task_data is None:
+            logger.warning(f"在文件中未找到任务: {task_id}")
+            print(f"⚠ 在文件中未找到任务: {task_id}")
             fail_count += 1
             continue
 
         try:
-            with open(task_file, 'r', encoding='utf-8') as f:
-                data = json.load(f)
-
-            # 查找对应的任务
-            task_data = None
-            for t in data.get('tasks', []):
-                if t.get('task_id') == task_id:
-                    task_data = t
-                    break
-
-            if task_data is None:
-                logger.warning(f"在文件中未找到任务: {task_id}")
-                print(f"⚠ 在文件中未找到任务: {task_id}")
-                fail_count += 1
-                continue
-
             # 创建任务对象
             from models.moment import MomentTask as NewMomentTask
             task = NewMomentTask.from_dict(task_data)
 
             # 发布
-            ok = publish_moment(adb, calibration, task)
+            from services.moments_publisher import MomentsPublisher
+            publisher = MomentsPublisher(adb, calibration)
+            ok = publisher.publish_task(task)
 
             if ok:
                 logger.info(f"发布成功: {task_id}")

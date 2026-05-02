@@ -102,8 +102,12 @@ class PageDetector:
         Returns:
             页面状态
         """
+        import tempfile
+        import os
+
         if screenshot_path is None:
-            screenshot_path = '/tmp/page_detect_screenshot.png'
+            # 使用系统临时目录（跨平台兼容）
+            screenshot_path = os.path.join(tempfile.gettempdir(), 'page_detect_screenshot.png')
 
         # 截图
         success = self.adb.screenshot(screenshot_path)
