@@ -1,0 +1,31 @@
+{
+  "screen_width": 1440,
+  "screen_height": 3200,
+  "nav_tabs": {
+    "wechat": [
+      180,
+      3100
+    ],
+    "contacts": [
+      540,
+      3100
+    ],
+    "discover": [
+      900,
+      3100
+    ],
+    "me": [
+      1260,
+      3100
+    ]
+  },
+  "sns_entry": [
+    720,
+    313
+  ],
+  "publish_btn": [
+    1224,
+    384
+  ],
+  "timestamp": "2026-05-02T18:42:49.082970"
+}

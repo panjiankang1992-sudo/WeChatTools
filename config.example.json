@@ -1,0 +1,11 @@
+{
+  "log_dir": "log",
+  "data_dir": "data/moments",
+  "media_dir": "data/media",
+  "retention_days": 7,
+  "log_max_files": 10,
+  "log_max_size": 2097152,
+  "threadpool_size": 10,
+  "wechat_device": null,
+  "use_real_wechat_api": false
+}
