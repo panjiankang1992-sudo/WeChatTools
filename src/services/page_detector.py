@@ -2,9 +2,12 @@
 页面状态检测模块
 
 通过 OCR 识别页面状态，支持微信各页面的自动识别
+包含多区域 OCR、置信度评分、重试逻辑等功能
 """
 
 import time
+import cv2
+import numpy as np
 from pathlib import Path
 from typing import Optional, Tuple, List, Dict
 from enum import Enum
@@ -23,6 +26,18 @@ class PageDetector:
     # OCR 结果缓存时间（秒）
     CACHE_TTL = 2
 
+    # 置信度阈值
+    CONFIDENCE_THRESHOLD = 0.5
+
+    # 多区域定义（比例坐标）
+    REGIONS = {
+        'top_bar': (0.0, 0.0, 1.0, 0.1),      # 顶部标题栏
+        'bottom_nav': (0.0, 0.9, 1.0, 1.0),   # 底部导航栏
+        'center': (0.2, 0.2, 0.8, 0.8),       # 中间内容区
+        'left_side': (0.0, 0.1, 0.2, 0.9),    # 左侧日期栏
+        'right_side': (0.7, 0.1, 1.0, 0.9),    # 右侧内容栏
+    }
+
     def __init__(self, adb: ADB, ocr_results: Optional[List[OCRResult]] = None):
         """
         初始化页面检测器
@@ -36,6 +51,8 @@ class PageDetector:
         self._last_screenshot = ''
         self._last_detect_time = 0
         self._initialized = False
+        self._last_state = PageState.UNKNOWN
+        self._consecutive_failures = 0
 
     def _ensure_ocr_initialized(self):
         """确保 OCR 已初始化"""
@@ -43,12 +60,44 @@ class PageDetector:
             init_ocr()
             self._initialized = True
 
-    def capture_and_detect(self, screenshot_path: Optional[str] = None) -> PageState:
+    def _crop_region(self, image_path: str, region: Tuple[float, float, float, float]) -> str:
+        """
+        裁剪图片区域
+
+        Args:
+            image_path: 原图路径
+            region: (x1_ratio, y1_ratio, x2_ratio, y2_ratio)
+
+        Returns:
+            裁剪后的图片路径
+        """
+        try:
+            img = cv2.imread(image_path)
+            if img is None:
+                return image_path
+
+            h, w = img.shape[:2]
+            x1 = int(region[0] * w)
+            y1 = int(region[1] * h)
+            x2 = int(region[2] * w)
+            y2 = int(region[3] * h)
+
+            cropped = img[y1:y2, x1:x2]
+            output_path = image_path.replace('.png', f'_crop_{region[0]}_{region[1]}.png')
+            cv2.imwrite(output_path, cropped)
+            return output_path
+        except Exception as e:
+            logger.warning(f"裁剪图片失败: {e}")
+            return image_path
+
+    def capture_and_detect(self, screenshot_path: Optional[str] = None,
+                         use_regions: bool = True) -> PageState:
         """
         截图并检测页面状态
 
         Args:
             screenshot_path: 可选的截图保存路径
+            use_regions: 是否使用多区域 OCR
 
         Returns:
             页面状态
@@ -64,11 +113,80 @@ class PageDetector:
 
         self._last_screenshot = screenshot_path
 
-        # OCR 识别
-        self._ocr_results = ocr_image(screenshot_path)
+        if use_regions:
+            # 多区域 OCR - 只识别相关区域提率
+            self._ocr_results = self._ocr_regions(screenshot_path)
+        else:
+            # 全图 OCR
+            self._ocr_results = ocr_image(screenshot_path)
 
         # 检测状态
-        return self.detect_state()
+        state = self.detect_state()
+
+        # 更新连续失败计数
+        if state == PageState.UNKNOWN:
+            self._consecutive_failures += 1
+        else:
+            self._consecutive_failures = 0
+
+        self._last_state = state
+        return state
+
+    def _ocr_regions(self, screenshot_path: str) -> List[OCRResult]:
+        """
+        多区域 OCR
+
+        根据不同页面状态，优先识别相关区域
+
+        Args:
+            screenshot_path: 截图路径
+
+        Returns:
+            OCR 结果列表
+        """
+        self._ensure_ocr_initialized()
+
+        all_results = []
+
+        # 优先识别顶部标题栏（大部分页面都有标题）
+        top_bar_path = self._crop_region(screenshot_path, self.REGIONS['top_bar'])
+        results = ocr_image(top_bar_path)
+        all_results.extend(results)
+
+        # 如果顶部没有识别到，尝试其他区域
+        if not results or all(r.confidence < self.CONFIDENCE_THRESHOLD for r in results):
+            # 底部导航栏
+            bottom_path = self._crop_region(screenshot_path, self.REGIONS['bottom_nav'])
+            results = ocr_image(bottom_path)
+            all_results.extend(results)
+
+            # 左侧日期栏（朋友圈页面特征）
+            left_path = self._crop_region(screenshot_path, self.REGIONS['left_side'])
+            results = ocr_image(left_path)
+            all_results.extend(results)
+
+        return all_results
+
+    def get_confidence(self) -> float:
+        """
+        获取当前检测置信度
+
+        Returns:
+            置信度 (0-1)
+        """
+        if not self._ocr_results:
+            return 0.0
+
+        if not self._ocr_results:
+            return 0.0
+
+        # 基于识别到的文字数量和平均置信度
+        text_count = len([r for r in self._ocr_results if r.confidence >= self.CONFIDENCE_THRESHOLD])
+        avg_confidence = sum(r.confidence for r in self._ocr_results) / len(self._ocr_results) if self._ocr_results else 0
+
+        # 综合评分
+        confidence = min(1.0, (text_count * 0.1 + avg_confidence * 0.9))
+        return confidence
 
     def detect_state(self, ocr_results: Optional[List[OCRResult]] = None) -> PageState:
         """

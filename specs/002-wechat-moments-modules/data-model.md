@@ -74,6 +74,7 @@ CalibrationData (校准数据)
 
 ```python
 class PageState(Enum):
+    UNKNOWN = "unknown"            # 未知状态
     MAIN_HOME = "main_home"        # 微信主页：底部导航 微信、通讯录、发现、我
     DISCOVER = "discover"          # 发现页：标题"发现"，列表有"朋友圈"
     ME = "me"                      # 我页面：列表有 服务、收藏、朋友圈
@@ -85,8 +86,47 @@ class PageState(Enum):
     MEDIA_GALLERY = "media_gallery" # 图片视频页：标题"图片和视频"
     FOLDER = "folder"              # 文件夹页：标题为任务ID
     POST_EDIT = "post_edit"        # 发布编辑页：右上角绿色"发表"按钮
-    UNKNOWN = "unknown"            # 未知状态
 ```
+
+### StateTransitionValidation
+
+状态转换验证（在 page_navigator.py 中实现）。
+
+合法的状态转换：
+
+| 当前状态 | 允许的目标状态 |
+|---------|--------------|
+| MAIN_HOME | DISCOVER, ME |
+| DISCOVER | MY_MOMENTS, MAIN_HOME |
+| ME | ALBUM, MY_MOMENTS, MAIN_HOME |
+| ALBUM | MY_MOMENTS, ME |
+| MY_MOMENTS | DISCOVER, ALBUM_SELECT, MEDIA_GALLERY, POST_EDIT, ME |
+| POST_EDIT | MY_MOMENTS |
+| MEDIA_GALLERY | POST_EDIT, ALBUM_SELECT |
+| FOLDER | MEDIA_GALLERY |
+
+### MediaManager
+
+媒体文件管理器（在 media_manager.py 中实现）。
+
+| 功能 | 说明 |
+|------|------|
+| download_media | 从设备下载媒体到本地 |
+| incremental_update | 跳过已存在的文件 |
+| cleanup_invalid | 删除不在有效任务ID中的文件夹 |
+| get_valid_task_ids | 获取有效的任务ID列表 |
+
+### MomentsPublisher
+
+朋友圈发布器（在 moments_publisher.py 中实现）。
+
+| 功能 | 说明 |
+|------|------|
+| publish | 发布单个任务 |
+| navigate_to_publish | 导航到发布页面 |
+| select_media | 选择媒体文件 |
+| input_text | 输入文本内容 |
+| submit | 提交发布 |
 
 ### TaskFile
 

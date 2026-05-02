@@ -27,6 +27,29 @@ class PageNavigator:
     # 滑动等待时间
     SWIPE_WAIT = 0.5
 
+    # 状态转换映射（哪些转换是合法的）
+    STATE_TRANSITIONS = {
+        # 从主页可以到达
+        PageState.MAIN_HOME: {PageState.DISCOVER, PageState.ME},
+        # 从发现页可以到达
+        PageState.DISCOVER: {PageState.MY_MOMENTS, PageState.MAIN_HOME},
+        # 从我页面可以到达
+        PageState.ME: {PageState.ALBUM, PageState.MY_MOMENTS, PageState.MAIN_HOME},
+        # 从相册页可以到达
+        PageState.ALBUM: {PageState.MY_MOMENTS, PageState.ME},
+        # 我的朋友圈页面
+        PageState.MY_MOMENTS: {
+            PageState.DISCOVER, PageState.ALBUM_SELECT,
+            PageState.MEDIA_GALLERY, PageState.POST_EDIT, PageState.ME
+        },
+        # 发布编辑页
+        PageState.POST_EDIT: {PageState.MY_MOMENTS},
+        # 媒体选择页
+        PageState.MEDIA_GALLERY: {PageState.POST_EDIT, PageState.ALBUM_SELECT},
+        # 文件夹页
+        PageState.FOLDER: {PageState.MEDIA_GALLERY},
+    }
+
     def __init__(self, adb: ADB, calibration: CalibrationData, detector: Optional[PageDetector] = None):
         """
         初始化导航器
@@ -41,6 +64,52 @@ class PageNavigator:
         self.detector = detector or PageDetector(adb)
         self.screen_width = calibration.screen_width
         self.screen_height = calibration.screen_height
+        self._last_valid_state = PageState.UNKNOWN
+
+    def _is_valid_transition(self, from_state: PageState, to_state: PageState) -> bool:
+        """
+        检查状态转换是否合法
+
+        Args:
+            from_state: 当前状态
+            to_state: 目标状态
+
+        Returns:
+            是否合法
+        """
+        # UNKNOWN 状态可以从任何状态到达
+        if from_state == PageState.UNKNOWN:
+            return True
+
+        # 任何状态都可以回到 UNKNOWN（页面丢失）
+        if to_state == PageState.UNKNOWN:
+            return True
+
+        # 相同状态总是合法的
+        if from_state == to_state:
+            return True
+
+        # 检查转换映射
+        allowed = self.STATE_TRANSITIONS.get(from_state, set())
+        return to_state in allowed
+
+    def _validate_transition(self, from_state: PageState, to_state: PageState) -> bool:
+        """
+        验证状态转换，记录无效转换
+
+        Args:
+            from_state: 当前状态
+            to_state: 目标状态
+
+        Returns:
+            是否合法
+        """
+        if self._is_valid_transition(from_state, to_state):
+            self._last_valid_state = from_state
+            return True
+
+        logger.warning(f"检测到异常状态转换: {from_state} -> {to_state}")
+        return False
 
     def tap(self, x_ratio: float, y_ratio: float) -> bool:
         """
@@ -274,7 +343,64 @@ class PageNavigator:
             return False
 
         logger.info(f"当前页面 {current}，需要导航到 {target_state}")
-        return navigate_func()
+
+        # 执行导航
+        success = navigate_func()
+        if not success:
+            return False
+
+        # 验证状态转换
+        new_state = self.detector.capture_and_detect()
+        if new_state == target_state:
+            return True
+
+        # 记录异常转换
+        self._validate_transition(current, new_state)
+
+        # 如果仍不在目标状态，尝试等待
+        if new_state != target_state:
+            for _ in range(3):
+                time.sleep(1)
+                new_state = self.detector.capture_and_detect()
+                if new_state == target_state:
+                    return True
+
+        logger.warning(f"导航后页面状态异常: 期望 {target_state}，实际 {new_state}")
+        return False
+
+    def navigate_with_state_check(self, target_state: PageState, navigate_func: Callable[[], bool]) -> bool:
+        """
+        带状态检查的导航（包装导航函数）
+
+        Args:
+            target_state: 目标状态
+            navigate_func: 导航函数
+
+        Returns:
+            是否成功
+        """
+        before_state = self.detector.capture_and_detect()
+
+        # 执行导航
+        success = navigate_func()
+        if not success:
+            return False
+
+        # 验证状态转换
+        after_state = self.detector.capture_and_detect()
+
+        # 如果状态没变但返回成功，可能需要等待
+        if before_state == after_state and before_state != target_state:
+            for _ in range(5):
+                time.sleep(1)
+                after_state = self.detector.capture_and_detect()
+                if after_state == target_state:
+                    return True
+
+        # 验证转换合法性
+        self._validate_transition(before_state, after_state)
+
+        return after_state == target_state
 
 
 def create_navigator(adb: ADB, calibration: CalibrationData) -> PageNavigator:

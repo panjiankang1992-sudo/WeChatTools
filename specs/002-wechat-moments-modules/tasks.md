@@ -66,15 +66,15 @@
 
 ### Implementation for User Story 2
 
-- [ ] T017 [US2] Create media manager service in src/services/media_manager.py
-- [ ] T018 [US2] Implement media download via ADB (DCIM/WeChatTask/{task_id}/)
-- [ ] T019 [US2] Implement incremental update (skip if filename exists)
-- [ ] T020 [US2] Implement file cleanup (remove folders not in valid task IDs)
-- [ ] T021 [US2] Create moments publisher service in src/services/moments_publisher.py
-- [ ] T022 [US2] Implement publish navigation (首页→发现→朋友圈→相机→相册选择→文件夹→媒体→文本→发表)
-- [ ] T023 [US2] Implement state recovery (detect current state, resume from right place)
-- [ ] T024 [US2] Integrate with page detector for state validation
-- [ ] T025 [US2] Add task status tracking (published_at timestamp)
+- [X] T017 [US2] Create media manager service in src/services/media_manager.py
+- [X] T018 [US2] Implement media download via ADB (DCIM/WeChatTask/{task_id}/)
+- [X] T019 [US2] Implement incremental update (skip if filename exists)
+- [X] T020 [US2] Implement file cleanup (remove folders not in valid task IDs)
+- [X] T021 [US2] Create moments publisher service in src/services/moments_publisher.py
+- [X] T022 [US2] Implement publish navigation (首页→发现→朋友圈→相机→相册选择→文件夹→媒体→文本→发表)
+- [X] T023 [US2] Implement state recovery (detect current state, resume from right place)
+- [X] T024 [US2] Integrate with page detector for state validation
+- [X] T025 [US2] Add task status tracking (published_at timestamp)
 
 **Checkpoint**: User Story 2 should be fully functional - can run `python src/main.py publish --task-id XXX` and see content posted
 
@@ -88,13 +88,13 @@
 
 ### Implementation for User Story 3
 
-- [ ] T026 [US3] Define page state enum in src/models/moment.py (PageState)
-- [ ] T027 [US3] Define state keywords mapping in src/services/page_detector.py
-- [ ] T028 [US3] Implement screenshot capture in src/utils/adb.py
-- [ ] T029 [US3] Implement multi-region OCR for efficiency (crop to relevant areas)
-- [ ] T030 [US3] Add confidence scoring to OCR results
-- [ ] T031 [US3] Implement retry logic (wait 2s, max 3 retries)
-- [ ] T032 [US3] Add state transition validation in page_navigator.py
+- [X] T026 [US3] Define page state enum in src/models/moment.py (PageState)
+- [X] T027 [US3] Define state keywords mapping in src/services/page_detector.py
+- [X] T028 [US3] Implement screenshot capture in src/utils/adb.py
+- [X] T029 [US3] Implement multi-region OCR for efficiency (crop to relevant areas)
+- [X] T030 [US3] Add confidence scoring to OCR results
+- [X] T031 [US3] Implement retry logic (wait 2s, max 3 retries)
+- [X] T032 [US3] Add state transition validation in page_navigator.py
 
 **Checkpoint**: User Story 3 enhances reliability - system should handle navigation errors gracefully
 
@@ -104,10 +104,10 @@
 
 **Purpose**: Improvements that affect multiple user stories
 
-- [ ] T033 [P] Update data-model.md with implementation details
-- [ ] T034 [P] Update quickstart.md with actual usage examples
-- [ ] T035 Add logging to all services for debugging
-- [ ] T036 Add config management for WeChat package names
+- [X] T033 [P] Update data-model.md with implementation details
+- [X] T034 [P] Update quickstart.md with actual usage examples
+- [X] T035 Add logging to all services for debugging
+- [X] T036 Add config management for WeChat package names
 - [ ] T037 Run quickstart.md validation
 
 ---

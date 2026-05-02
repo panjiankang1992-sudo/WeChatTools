@@ -39,29 +39,47 @@ python src/main.py calibrate
 
 ## 使用示例
 
-### 读取昨天朋友圈
+### 校准设备
 
 ```bash
-python src/main.py read
+# 首次校准
+python src/main.py calibrate
+
+# 强制重新校准
+python src/main.py calibrate --force
 ```
 
-### 读取指定日期朋友圈
+### 读取朋友圈
 
 ```bash
+# 读取昨天朋友圈
+python src/main.py read
+
+# 读取指定日期朋友圈
 python src/main.py read --date 2026-05-01
+
+# 重发指定日期的朋友圈
+python src/main.py send --date 2026-05-01
+
+# 列出可用日期
+python src/main.py list
 ```
 
 ### 发布朋友圈
 
 ```bash
+# 发布指定任务
 python src/main.py publish --task-id 2026-05-01-001
-```
 
-### 清理无效文件
-
-```bash
+# 清理无效文件
 python src/main.py clean
 ```
+
+### 配置文件
+
+设备校准数据保存在 `data/calibration.json`。
+
+任务数据保存在 `data/moments/{date}.json`。
 
 ## 故障排查
 
