@@ -1,165 +1,108 @@
 """
-OCR 模块 - 本地文字识别
-支持 EasyOCR 和 Pytesseract 作为备选
+OCR 模块 - 使用 RapidOCR (快速轻量)
 
 依赖:
-    - easyocr (推荐，本地运行)
-    - pytesseract (备选，需要安装 Tesseract OCR)
+    - rapidocr
+    - onnxruntime
 """
 
 import os
 import time
-from pathlib import Path
-from typing import List, Optional, Tuple, Dict, Any
 import logging
+from pathlib import Path
+from dataclasses import dataclass
+from typing import List, Optional, Tuple
+import numpy as np
 
-from utils.logger import get_logger
+logger = logging.getLogger(__name__)
 
-logger = get_logger(__name__)
-
-# 全局 OCR 引擎实例
-_ocr_engine = None
-_ocr_available = False
+# RapidOCR 引擎
+_rapid_reader = None
 
 
+@dataclass
 class OCRResult:
     """OCR 识别结果"""
-
-    def __init__(self, text: str, bbox: List[Tuple[int, int]], confidence: float = 1.0):
-        self.text = text
-        self.bbox = bbox  # 四角坐标 [(x1,y1), (x2,y2), (x3,y3), (x4,y4)]
-        self.confidence = confidence
-
-        # 计算中心点
-        xs = [p[0] for p in bbox]
-        ys = [p[1] for p in bbox]
-        self.center_x = int(sum(xs) / 4)
-        self.center_y = int(sum(ys) / 4)
+    text: str
+    confidence: float
+    bounds: Tuple[int, int, int, int]  # (x1, y1, x2, y2)
+    center_x: int
+    center_y: int
 
     def __repr__(self):
-        return f"OCRResult(text='{self.text[:20]}...' at ({self.center_x}, {self.center_y}))"
+        return f"OCRResult('{self.text[:20]}' @ ({self.center_x}, {self.center_y}))"
 
 
-def _init_easyocr():
-    """初始化 EasyOCR"""
-    global _ocr_engine, _ocr_available
-
-    try:
-        import easyocr
-        logger.info("初始化 EasyOCR...")
-
-        # 模型路径：项目根目录下的 models/easyocr
-        project_root = Path(__file__).parent.parent
-        model_path = project_root / "models" / "easyocr"
-
-        # 如果本地模型存在，使用本地模型
-        if model_path.exists():
-            logger.info(f"使用本地模型: {model_path}")
-            _ocr_engine = easyocr.Reader(
-                ['ch_sim', 'en'],
-                gpu=False,
-                verbose=False,
-                model_storage_directory=str(model_path)
-            )
-        else:
-            logger.info("本地模型不存在，使用默认路径")
-            _ocr_engine = easyocr.Reader(['ch_sim', 'en'], gpu=False, verbose=False, model_storage_directory=str(model_path))
-
-        _ocr_available = True
-        logger.info("EasyOCR 初始化成功")
-        return True
-
-    except ImportError:
-        logger.warning("EasyOCR 未安装")
-    except Exception as e:
-        logger.warning(f"EasyOCR 初始化失败: {e}")
-
-    return False
-
-
-def _init_tesseract():
-    """初始化 Tesseract (备选方案)"""
-    try:
-        import pytesseract
-        # 检查 Tesseract 是否可用
-        version = pytesseract.get_tesseract_version()
-        logger.info(f"Tesseract 版本: {version}")
-        return True
-    except ImportError:
-        logger.warning("Pytesseract 未安装")
-    except Exception as e:
-        logger.warning(f"Tesseract 不可用: {e}")
-
-    return False
-
-
-def init_ocr() -> bool:
-    """
-    初始化 OCR 引擎
-
-    Returns:
-        是否初始化成功
-    """
-    # 优先尝试 EasyOCR
-    if _init_easyocr():
-        return True
-
-    # 备选 Tesseract
-    if _init_tesseract():
-        global _ocr_engine, _ocr_available
-        _ocr_engine = 'tesseract'
-        _ocr_available = True
-        return True
-
-        logger.error("无可用的 OCR 引擎")
-        return False
+def _get_rapid_reader():
+    """获取 RapidOCR 实例"""
+    global _rapid_reader
+    if _rapid_reader is None:
+        try:
+            from rapidocr import RapidOCR
+            logger.info("初始化 RapidOCR...")
+            _rapid_reader = RapidOCR()
+            logger.info("RapidOCR 初始化成功")
+        except ImportError:
+            logger.error("RapidOCR 未安装，请运行: pip install rapidocr onnxruntime")
+            raise
+    return _rapid_reader
 
 
 def ocr_image(image_path: str, lang: Optional[List[str]] = None) -> List[OCRResult]:
     """
-    对图片进行 OCR 识别
+    对图片进行 OCR 识别 (使用 RapidOCR)
 
     Args:
         image_path: 图片路径
-        lang: 语言列表，默认 ['ch_sim', 'en']
+        lang: 保留参数，兼容其他 OCR
 
     Returns:
         OCRResult 列表
     """
-    global _ocr_engine, _ocr_available
-
-    # 延迟初始化
-    if not _ocr_available:
-        if not init_ocr():
-            logger.error("OCR 引擎初始化失败")
-            return []
-
-    if _ocr_engine is None or _ocr_engine == 'tesseract':
-        logger.error("Tesseract 暂未实现")
-        return []
+    reader = _get_rapid_reader()
 
     try:
-        import easyocr
-        if isinstance(_ocr_engine, easyocr.Reader):
-            results = _ocr_engine.readtext(image_path)
-            return [OCRResult(text=r[1], bbox=r[0], confidence=r[2]) for r in results]
-    except Exception as e:
-        logger.error(f"OCR 识别失败: {e}")
+        result = reader(image_path)
 
-    return []
+        # result 是 RapidOCROutput 对象
+        # result.boxes: np.ndarray, result.txts: Tuple[str], result.scores: Tuple[float]
+        if result is None or len(result) == 0:
+            return []
+
+        results = []
+        boxes = result.boxes
+        txts = result.txts
+        scores = result.scores
+
+        for i, (box, text) in enumerate(zip(boxes, txts)):
+            if text and box is not None:
+                conf = scores[i] if i < len(scores) else 1.0
+                # box: [[x1,y1], [x2,y2], [x3,y3], [x4,y4]]
+                if isinstance(box, np.ndarray):
+                    box = box.tolist()
+                x1 = int(min(p[0] for p in box))
+                y1 = int(min(p[1] for p in box))
+                x2 = int(max(p[0] for p in box))
+                y2 = int(max(p[1] for p in box))
+                cx = (x1 + x2) // 2
+                cy = (y1 + y2) // 2
+                results.append(OCRResult(
+                    text=text,
+                    confidence=conf,
+                    bounds=(x1, y1, x2, y2),
+                    center_x=cx,
+                    center_y=cy
+                ))
+
+        return results
+
+    except Exception as e:
+        logger.error(f"RapidOCR 识别失败: {e}")
+        return []
 
 
 def find_text(results: List[OCRResult], keyword: str) -> Optional[OCRResult]:
-    """
-    在 OCR 结果中查找包含关键词的结果
-
-    Args:
-        results: OCR 结果列表
-        keyword: 关键词
-
-    Returns:
-        匹配的 OCRResult 或 None
-    """
+    """在 OCR 结果中查找包含关键词的结果"""
     for r in results:
         if keyword in r.text:
             return r
@@ -167,36 +110,58 @@ def find_text(results: List[OCRResult], keyword: str) -> Optional[OCRResult]:
 
 
 def find_all_text(results: List[OCRResult], keyword: str) -> List[OCRResult]:
-    """
-    在 OCR 结果中查找所有包含关键词的结果
-
-    Args:
-        results: OCR 结果列表
-        keyword: 关键词
-
-    Returns:
-        匹配的 OCRResult 列表
-    """
+    """在 OCR 结果中查找所有包含关键词的结果"""
     return [r for r in results if keyword in r.text]
 
 
-# 注意: 不在这里自动初始化 OCR
-# 如需使用 OCR，请先调用 init_ocr() 或直接调用 ocr_image() (会自动初始化)
+def test_ocr():
+    """测试 OCR"""
+    import sys
+    sys.path.insert(0, 'src')
+    import uiautomator2 as u2
+    import tempfile
+
+    print("=== 测试 RapidOCR ===")
+
+    device = u2.connect()
+    temp_path = os.path.join(tempfile.gettempdir(), 'test_ocr.png')
+    device.screenshot(temp_path)
+
+    import time
+    start = time.time()
+    results = ocr_image(temp_path)
+    elapsed = time.time() - start
+
+    print(f"\n识别时间: {elapsed:.2f}s")
+    print(f"结果数量: {len(results)}")
+
+    print("\n识别结果:")
+    for r in results[:15]:
+        print(f"  [{r.confidence:.2f}] {r.text} @ ({r.center_x}, {r.center_y})")
 
 
 if __name__ == "__main__":
-    # 测试 OCR
     import sys
+    import tempfile
+
+    sys.path.insert(0, 'src')
 
     if len(sys.argv) > 1:
         image_path = sys.argv[1]
     else:
-        print("用法: python ocr.py <image_path>")
-        sys.exit(1)
+        import uiautomator2 as u2
+        device = u2.connect()
+        image_path = os.path.join(tempfile.gettempdir(), 'test_ocr.png')
+        device.screenshot(image_path)
 
     print(f"识别图片: {image_path}")
-    results = ocr_image(image_path)
 
-    print(f"\n识别到 {len(results)} 个文字区域:")
+    import time
+    start = time.time()
+    results = ocr_image(image_path)
+    elapsed = time.time() - start
+
+    print(f"\n识别时间: {elapsed:.2f}s")
+    print(f"识别到 {len(results)} 个文字区域:")
     for r in results:
         print(f"  [{r.confidence:.2f}] '{r.text}' @ ({r.center_x}, {r.center_y})")

@@ -28,7 +28,7 @@ DEFAULT_CONFIG = {
         "timeout": 30
     },
     "ocr": {
-        "model_storage_path": "src/models/easyocr",
+        "engine": "rapidocr",
         "confidence_threshold": 0.5
     },
     "navigation": {

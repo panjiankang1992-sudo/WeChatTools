@@ -5,7 +5,7 @@
 
 依赖:
     - uiautomator2
-    - services.ocr (EasyOCR) - 延迟导入
+    - services.ocr (RapidOCR) - 延迟导入
 """
 
 import json

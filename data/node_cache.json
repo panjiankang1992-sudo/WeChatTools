@@ -1,0 +1,142 @@
+{
+  "nav_wechat": {
+    "name": "nav_wechat",
+    "x": 179,
+    "y": 3092,
+    "width": 0,
+    "height": 0,
+    "confidence": 0.99987,
+    "source": "ocr",
+    "page": "nav"
+  },
+  "nav_contacts": {
+    "name": "nav_contacts",
+    "x": 540,
+    "y": 3093,
+    "width": 0,
+    "height": 0,
+    "confidence": 0.9989,
+    "source": "ocr",
+    "page": "nav"
+  },
+  "nav_discover": {
+    "name": "nav_discover",
+    "x": 901,
+    "y": 3092,
+    "width": 0,
+    "height": 0,
+    "confidence": 0.99998,
+    "source": "ocr",
+    "page": "nav"
+  },
+  "nav_me": {
+    "name": "nav_me",
+    "x": 1258,
+    "y": 3092,
+    "width": 0,
+    "height": 0,
+    "confidence": 0.99971,
+    "source": "ocr",
+    "page": "nav"
+  },
+  "discover_sns_entry": {
+    "name": "discover_sns_entry",
+    "x": 295,
+    "y": 410,
+    "width": 0,
+    "height": 0,
+    "confidence": 0.99951,
+    "source": "ocr",
+    "page": "content"
+  },
+  "discover_video": {
+    "name": "discover_video",
+    "x": 291,
+    "y": 641,
+    "width": 0,
+    "height": 0,
+    "confidence": 0.99956,
+    "source": "ocr",
+    "page": "content"
+  },
+  "discover_live": {
+    "name": "discover_live",
+    "x": 263,
+    "y": 843,
+    "width": 0,
+    "height": 0,
+    "confidence": 0.99968,
+    "source": "ocr",
+    "page": "content"
+  },
+  "discover_scan": {
+    "name": "discover_scan",
+    "x": 290,
+    "y": 1076,
+    "width": 0,
+    "height": 0,
+    "confidence": 0.99981,
+    "source": "ocr",
+    "page": "content"
+  },
+  "discover_search": {
+    "name": "discover_search",
+    "x": 291,
+    "y": 1713,
+    "width": 0,
+    "height": 0,
+    "confidence": 0.99884,
+    "source": "ocr",
+    "page": "content"
+  },
+  "discover_nearby": {
+    "name": "discover_nearby",
+    "x": 321,
+    "y": 1943,
+    "width": 0,
+    "height": 0,
+    "confidence": 0.99996,
+    "source": "ocr",
+    "page": "content"
+  },
+  "discover_miniapp": {
+    "name": "discover_miniapp",
+    "x": 294,
+    "y": 2409,
+    "width": 0,
+    "height": 0,
+    "confidence": 0.99985,
+    "source": "ocr",
+    "page": "content"
+  },
+  "me_sns_entry": {
+    "name": "me_sns_entry",
+    "x": 293,
+    "y": 1371,
+    "width": 0,
+    "height": 0,
+    "confidence": 0.99958,
+    "source": "ocr",
+    "page": "content"
+  },
+  "me_favorites": {
+    "name": "me_favorites",
+    "x": 263,
+    "y": 1169,
+    "width": 0,
+    "height": 0,
+    "confidence": 0.99964,
+    "source": "ocr",
+    "page": "content"
+  },
+  "me_card": {
+    "name": "me_card",
+    "x": 354,
+    "y": 1774,
+    "width": 0,
+    "height": 0,
+    "confidence": 0.99963,
+    "source": "ocr",
+    "page": "content"
+  }
+}
